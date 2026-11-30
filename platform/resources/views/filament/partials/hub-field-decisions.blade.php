@@ -12,9 +12,19 @@
                 $manualMode=isset($decisionManualModel);
                 $manualText=$manualMode&&in_array($field,\App\Services\HubArticleFieldEditor::MANUAL,true);
                 $manualFlag=$manualMode&&in_array($field,\App\Services\HubArticleFieldEditor::FLAGS,true);
+                $required=in_array($field,$decisionRequired??[],true);
+                $comparison=$decisionComparison[$field]??[];
+                $selection=$decisionSelections[$field]??null;
+                $selected=is_string($selection)&&isset($options[$selection])?$selection:null;
+                $status=isset($decisionReview)?\App\Services\HubArticleFieldStatus::forRow(
+                    $field,$decisionReview[$field]??[],$required,$comparison,$selected,$decisionManualValues[$field]??null
+                ):null;
             @endphp
-            <tr wire:key="{{ $decisionKey }}-{{ sha1($field) }}">
-                <td style="border:1px solid #8199b0;padding:10px;font-weight:600;vertical-align:top">{{ $decisionLabels[$field]??$field }} @if(in_array($field,$decisionRequired??[],true))<small> · Pflicht</small>@endif</td>
+            <tr wire:key="{{ $decisionKey }}-{{ sha1($field) }}" @if($status) data-field-status="{{ $status['tone'] }}" @endif>
+                <td style="border:1px solid #8199b0;padding:10px;font-weight:600;vertical-align:top">
+                    {{ $decisionLabels[$field]??$field }} @if($required)<small> · Pflicht</small>@endif
+                    @if($status)<div><span class="hw24-field-status">{{ $status['label'] }}</span></div>@endif
+                </td>
                 <td style="border:1px solid #8199b0;padding:10px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere;max-width:240px">{{ $decisionCurrent[$field]??'Nicht befüllt' }}</td>
                 <td style="border:1px solid #8199b0;padding:10px;vertical-align:top;overflow-wrap:anywhere;max-width:600px">
                     @if(count($options)>3)<details><summary>{{ count($options) }} vorhandene Auswahlwerte anzeigen</summary>@endif
@@ -30,6 +40,15 @@
                     @endforeach
                     @if(count($options)>3)</details>@endif
                     @if(!$options)<small>{{ $decisionStates[$field]??'Keine weiteren belegten Vorschläge' }}</small>@endif
+                    @if($comparison)
+                        <details style="margin-top:6px">
+                            <summary>Abgleich mit Artikelquellen anzeigen</summary>
+                            @foreach($comparison as $kind=>$evidence)
+                                <p><strong>{{ $kind==='matching'?'Übereinstimmung':'Abweichung' }}</strong> · {{ $evidence['value'] }}<br>
+                                    <small>{{ $evidence['source'] }}</small></p>
+                            @endforeach
+                        </details>
+                    @endif
                 </td>
                 <td style="border:1px solid #8199b0;padding:10px;vertical-align:top;min-width:180px">
                     @if($options)

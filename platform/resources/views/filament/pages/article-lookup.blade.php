@@ -63,6 +63,14 @@
             .hw24-editor .hw24-source-table pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px}
             .hw24-editor .hw24-muted-label{color:var(--hw24-muted);font-size:11px;line-height:1.45}
             .hw24-editor .hw24-error{color:#b91c1c;font-size:12px;margin-top:8px}
+            .hw24-editor .hw24-decision-legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+            .hw24-editor .hw24-field-status{display:inline-block;padding:3px 8px;border-radius:6px;background:var(--hw24-status-bg,var(--hw24-soft));color:var(--hw24-status-ink,var(--hw24-muted));font-size:11px;font-weight:700}
+            .hw24-editor .hw24-decision-table td .hw24-field-status{margin-top:5px}
+            .hw24-editor .hw24-decision-table tr[data-field-status]>td{background:var(--hw24-status-row,transparent)}
+            .hw24-editor .hw24-decision-table tr[data-field-status]>td:first-child{box-shadow:inset 4px 0 var(--hw24-status-ink,transparent)}
+            .hw24-editor [data-field-status="green"]{--hw24-status-bg:#d7f1e2;--hw24-status-ink:#145638;--hw24-status-row:#f0faf4}
+            .hw24-editor [data-field-status="yellow"]{--hw24-status-bg:#ffe8a3;--hw24-status-ink:#694210;--hw24-status-row:#fff9e6}
+            .hw24-editor [data-field-status="red"]{--hw24-status-bg:#ffe0e0;--hw24-status-ink:#8f2330;--hw24-status-row:#fff1f2}
             .hw24-editor .hw24-foot{background:var(--hw24-soft);border:1px solid var(--hw24-border);border-radius:12px;padding:15px 18px;font-size:12px;line-height:1.65;color:var(--hw24-muted)}
             .hw24-editor .hw24-foot strong{color:var(--hw24-text)}
             @media(max-width:760px){.hw24-editor .hw24-section-layout,.hw24-editor .hw24-channel-layout{grid-template-columns:minmax(0,1fr)}.hw24-editor .hw24-head{padding:19px}.hw24-editor .hw24-head h2{font-size:20px}.hw24-editor .hw24-panel-body{padding:15px}}
@@ -73,6 +81,9 @@
             html.dark .hw24-editor .hw24-good{background:#164e37;color:#d1fae5}
             html.dark .hw24-editor .hw24-warning{background:#713f12;color:#ffedd5}
             html.dark .hw24-editor .hw24-alert{background:#453516;color:#fde68a;border-color:#78571d}
+            html.dark .hw24-editor [data-field-status="green"]{--hw24-status-bg:#164e37;--hw24-status-ink:#ccf7dd;--hw24-status-row:#172e28}
+            html.dark .hw24-editor [data-field-status="yellow"]{--hw24-status-bg:#574019;--hw24-status-ink:#ffebaf;--hw24-status-row:#312a1e}
+            html.dark .hw24-editor [data-field-status="red"]{--hw24-status-bg:#612c38;--hw24-status-ink:#ffe0e3;--hw24-status-row:#382329}
             .hw24-editor a:focus-visible,.hw24-editor button:focus-visible,.hw24-editor summary:focus-visible{outline:3px solid #60a5fa;outline-offset:2px}
         </style>
 
@@ -393,10 +404,17 @@
                                     }
                                 @endphp
                                 <p><strong>{{ count($required) }} Pflichtfelder · {{ count($qualityRows) }} Zielfelder</strong> · Pflichtfelder zuerst. Änderungen werden erst mit dem Export freigegeben. Bei nicht bestätigten Istwerten den Ameise-Import besonders prüfen. Bei manueller Eingabe die Rechercheauswahl desselben Feldes auf Nein lassen.</p>
+                                <div class="hw24-decision-legend" aria-label="Bedeutung der Feldmarkierungen">
+                                    <span class="hw24-field-status" data-field-status="green">Stimmt mit einer Artikelquelle überein</span>
+                                    <span class="hw24-field-status" data-field-status="yellow">Änderung oder Abweichung prüfen</span>
+                                    <span class="hw24-field-status" data-field-status="red">Pflichtwert fehlt</span>
+                                </div>
                                 @include('filament.partials.hub-field-decisions',[
                                     'decisionOptions'=>$allOptions,'decisionModel'=>'updateSelection','decisionKey'=>'existing-update',
                                     'decisionCurrent'=>array_map(fn($v)=>$v['value']!==''?$v['value']:'Nicht befüllt',$updateReview),
                                     'decisionRequired'=>$required,'decisionStates'=>$states,'decisionManualModel'=>'manualFields',
+                                    'decisionReview'=>$qualityRows,'decisionComparison'=>$updateComparison,
+                                    'decisionSelections'=>$updateSelection,'decisionManualValues'=>$manualFields,
                                 ])
                                 <x-filament::button color="gray" wire:click="clearExistingSelections">Alle Entscheidungen zurücksetzen</x-filament::button>
                                 <label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input type="checkbox" wire:model.live="confirmUpdateExport"> Ich habe die ausgewählten Werte geprüft und importiere ausschließlich als Aktualisierung vorhandener Artikel.</label>

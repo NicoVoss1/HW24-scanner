@@ -7,6 +7,7 @@ use App\Services\LegacyReadBridge;
 use App\Services\ScanResearchPresentation;
 use App\Services\HubPeerMirror;
 use App\Services\HubArticleMirror;
+use App\Services\HubArticleFieldStatus;
 use App\Services\HubResearchEvidence;
 use App\Services\HubAiEvidence;
 use App\Services\HubSeoDefaults;
@@ -37,6 +38,7 @@ final class ArticleLookup extends Page
     #[Locked] public array $updateOptions=[];
     #[Locked] public array $updateIdentity=[];
     #[Locked] public array $updateReview=[];
+    #[Locked] public array $updateComparison=[];
     public array $updateSelection=[];
     public array $manualFields=[];
     #[Locked] public int $amazonRetryAt=0;
@@ -82,7 +84,7 @@ final class ArticleLookup extends Page
     public function searchNameOrAsin(HubArticleMirror $mirror):void
     {
         abort_unless(QueryAuditWorkbench::canAccess(),403);
-        $this->reset(['lookup','fieldReview','referenceReview','referenceEan','articleStock','articleOffers','articleCatalog','catalogEvidence','amazonRetryAt','manualAiResult','confirmArticleAi','updateOptions','updateIdentity','updateReview','updateSelection','manualFields','confirmUpdateExport','updateMessage','amazon','ai','existingEvidence','articleRelated','sourceState','sourceRows','sourceNextOffset','sourceQuery','seoSuggestions','peerReview','queueReview','sharedResearchReview','categoryProposal','pflegeMessage']);
+        $this->reset(['lookup','fieldReview','referenceReview','referenceEan','articleStock','articleOffers','articleCatalog','catalogEvidence','amazonRetryAt','manualAiResult','confirmArticleAi','updateOptions','updateIdentity','updateReview','updateComparison','updateSelection','manualFields','confirmUpdateExport','updateMessage','amazon','ai','existingEvidence','articleRelated','sourceState','sourceRows','sourceNextOffset','sourceQuery','seoSuggestions','peerReview','queueReview','sharedResearchReview','categoryProposal','pflegeMessage']);
         $this->nameMatches=[];$this->nameSearchMessage='';$this->resetErrorBag('identifier');
         try{
             $r=$mirror->searchCandidates($this->identifier);
@@ -99,7 +101,7 @@ final class ArticleLookup extends Page
     }
     public function findArticle(LegacyReadBridge $bridge,HubArticleMirror $mirror): void
     {
-        $this->reset(['nameMatches','nameSearchMessage','lookup', 'amazon', 'ai','articleStock','articleOffers','manualAiResult','confirmArticleAi','articleCatalog','catalogEvidence','amazonRetryAt', 'sourceState', 'sourceRows', 'sourceNextOffset', 'sourceQuery', 'existingEvidence', 'articleRelated','fieldReview','referenceReview','referenceEan','seoSuggestions','peerReview','queueReview','sharedResearchReview','categoryProposal','pflegeMessage','updateOptions','updateIdentity','updateReview','updateSelection','manualFields','confirmUpdateExport','updateMessage']);
+        $this->reset(['nameMatches','nameSearchMessage','lookup', 'amazon', 'ai','articleStock','articleOffers','manualAiResult','confirmArticleAi','articleCatalog','catalogEvidence','amazonRetryAt', 'sourceState', 'sourceRows', 'sourceNextOffset', 'sourceQuery', 'existingEvidence', 'articleRelated','fieldReview','referenceReview','referenceEan','seoSuggestions','peerReview','queueReview','sharedResearchReview','categoryProposal','pflegeMessage','updateOptions','updateIdentity','updateReview','updateComparison','updateSelection','manualFields','confirmUpdateExport','updateMessage']);
         $id = trim($this->identifier);
         if (! preg_match('/^[\pL\pN][\pL\pN._\/-]{1,63}$/uD', $id)) {
             $this->addError('identifier', 'Bitte EAN, HAN oder JTL-Artikelnummer eingeben.');
@@ -227,14 +229,15 @@ final class ArticleLookup extends Page
         $lists=\App\Services\HubReferenceEvidence::referenceLists();
         $choices=\App\Services\HubArticleFieldEditor::referenceOptions($current,$same,$observations,$manufacturers,$lists);
         foreach([$extra,$choices] as $set)foreach($set as $f=>$values)$options[$f]=($options[$f]??[])+$values;
-        return ['options'=>$options,'current'=>$current,'catalog'=>$catalog?['id'=>$catalog['id'],'at'=>$catalog['at'],'item'=>$catalog['item'],'facts'=>\App\Services\HubCatalogFacts::productFields($catalog)]:[]];
+        return ['options'=>$options,'current'=>$current,'originalRows'=>$same,
+            'catalog'=>$catalog?['id'=>$catalog['id'],'at'=>$catalog['at'],'item'=>$catalog['item'],'facts'=>\App\Services\HubCatalogFacts::productFields($catalog)]:[]];
     }
 
     public function prepareExistingUpdate(LegacyReadBridge $bridge,HubArticleMirror $mirror):void
     {
         abort_unless(QueryAuditWorkbench::canAccess(),403);
         $previous=$this->updateIdentity;$oldOptions=$this->updateOptions;$oldSelection=$this->updateSelection;$oldManual=$this->manualFields;$oldReview=$this->updateReview;
-        $this->reset(['updateOptions','updateIdentity','updateReview','updateSelection','manualFields','confirmUpdateExport','updateMessage']);
+        $this->reset(['updateOptions','updateIdentity','updateReview','updateComparison','updateSelection','manualFields','confirmUpdateExport','updateMessage']);
         if(($this->fieldReview['ok']??false)!==true||count($this->lookup['matches']??[])!==1){$this->updateMessage='Bitte zuerst einen eindeutigen Bestandsartikel laden.';return;}
         try{
             $article=$this->lookup['matches'][0];
@@ -242,6 +245,7 @@ final class ArticleLookup extends Page
             $context=$this->existingUpdateContext($bridge,$mirror,$identity);
             $this->updateOptions=$context['options'];$this->updateReview=$context['current'];
             $this->updateIdentity=$identity;$this->catalogEvidence=$context['catalog'];
+            $this->updateComparison=HubArticleFieldStatus::comparison($this->updateReview,$context['originalRows'],$this->catalogEvidence);
             if($this->catalogEvidence)$this->existingEvidence['amazon']=['verified'=>true,'found'=>true,'snapshot_id'=>$this->catalogEvidence['id'],'at'=>$this->catalogEvidence['at'],'count'=>1];
             if($previous===$identity){
                 foreach($oldSelection as $f=>$token)if(is_string($token)&&isset($oldOptions[$f][$token],$this->updateOptions[$f][$token])&&$oldOptions[$f][$token]===$this->updateOptions[$f][$token])$this->updateSelection[$f]=$token;
