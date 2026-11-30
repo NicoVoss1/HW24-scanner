@@ -56,7 +56,7 @@ final class HubArticleFieldStatus
         return $result;
     }
 
-    /** @return array{tone: string, label: string} */
+    /** @return array{tone: string, label: string, control?: string} */
     public static function forRow(string $field, array $current, bool $required, array $comparison, mixed $selected, mixed $manual): array
     {
         $state = $current['state'] ?? null;
@@ -75,7 +75,7 @@ final class HubArticleFieldStatus
             return ['tone' => 'yellow', 'label' => 'Eine Eingabe wählen'];
         }
         if ($selected !== null || $manualChange) {
-            return ['tone' => 'yellow', 'label' => 'Änderung vorgemerkt'];
+            return ['tone' => 'changed', 'label' => 'Änderung vorgemerkt', 'control' => $manualChange ? 'manual' : 'selection'];
         }
         if (isset($comparison['different'])) {
             return ['tone' => 'yellow', 'label' => 'Abweichung prüfen'];

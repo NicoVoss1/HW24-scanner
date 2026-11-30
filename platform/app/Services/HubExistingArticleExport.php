@@ -94,6 +94,18 @@ final class HubExistingArticleExport
         return $out;
     }
 
+    /** Ignore a redundant choice still held by an editor opened before the option was removed. */
+    public static function withoutUnchangedTaxSelection(array $selection, array $reviewedOptions, array $reviewedTax, array $currentTax): array
+    {
+        $token = $selection['Steuerklasse'] ?? null;
+        $candidate = is_string($token) ? ($reviewedOptions['Steuerklasse'][$token]['value'] ?? null) : null;
+        if (is_string($candidate) && $reviewedTax === $currentTax && HubArticleFieldEditor::isCurrentTaxClass($currentTax, $candidate)) {
+            unset($selection['Steuerklasse']);
+        }
+
+        return $selection;
+    }
+
     public static function csv(string $number,array $selected,array $options):string
     {
         if(trim($number)===''||count($selected)>count(self::FIELDS))throw new \RuntimeException('Invalid article update');

@@ -45,4 +45,34 @@ final class HubArticleFieldEditorTest extends TestCase
         self::assertSame([],P::missingAfterUpdate($current,[],['Brutto-VK']));
         self::assertSame(['Brutto-VK'],P::missingAfterUpdate($current,['Steuerklasse'=>'Ermäßigter Steuersatz'],['Brutto-VK']));
     }
+
+    public function test_existing_tax_class_is_not_exported_again_when_its_spelling_differs(): void
+    {
+        $tax = ['state' => 'observed_reference', 'value' => 'Normaler Steuersatz (ID 1)'];
+        $current = [
+            'Steuerklasse' => $tax,
+            'Brutto-VK' => ['state' => 'calculated', 'value' => '16,80'],
+            'Netto-VK' => ['state' => 'value', 'value' => '14.1176'],
+        ];
+        $archive = [['row' => 1, 'fields' => ['Steuerklasse' => ' normaler steuersatz ']]];
+        $observations = ['tax_classes' => [1 => ['name' => 'Normaler Steuersatz'], 2 => ['name' => 'Ermäßigter Steuersatz']]];
+        $options = E::referenceOptions($current, $archive, $observations, [], ['Kategorie Ebene 1' => ['Friseurbedarf']]);
+        self::assertSame(['Ermäßigter Steuersatz'], array_column($options['Steuerklasse'], 'value'));
+        self::assertTrue(E::isCurrentTaxClass(['state' => 'value', 'value' => 'Normaler Steuersatz'], 'normaler steuersatz'));
+        self::assertFalse(E::isCurrentTaxClass(['state' => 'reference', 'value' => 'ID 1 – Klartext nicht belegt'], 'Normaler Steuersatz'));
+
+        $categoryToken = array_key_first($options['Kategorie Ebene 1']);
+        $reviewedOptions = $options;
+        $reviewedOptions['Steuerklasse']['legacy'] = ['value' => 'normaler steuersatz'];
+        $reviewedSelection = ['Steuerklasse' => 'legacy', 'Kategorie Ebene 1' => $categoryToken];
+        $selection = X::withoutUnchangedTaxSelection($reviewedSelection, $reviewedOptions, $tax, $tax);
+        $patch = D::resolve($options, $selection);
+
+        self::assertSame([], P::missingAfterUpdate($current, $patch['fields'], ['Steuerklasse', 'Brutto-VK', 'Kategorie Ebene 1']));
+        self::assertStringContainsString('"Artikelnummer";"Kategorie Ebene 1"', X::csv('00123', $selection, $options));
+
+        $actualChange = ['Steuerklasse' => array_key_first($options['Steuerklasse'])];
+        self::assertSame($actualChange, X::withoutUnchangedTaxSelection($actualChange, $reviewedOptions, $tax, $tax));
+        self::assertSame($reviewedSelection, X::withoutUnchangedTaxSelection($reviewedSelection, $reviewedOptions, $tax, ['state' => 'value', 'value' => 'Ermäßigter Steuersatz']));
+    }
 }

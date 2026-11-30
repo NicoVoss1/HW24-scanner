@@ -68,7 +68,9 @@
             .hw24-editor .hw24-decision-table td .hw24-field-status{margin-top:5px}
             .hw24-editor .hw24-decision-table tr[data-field-status]>td{background:var(--hw24-status-row,transparent)}
             .hw24-editor .hw24-decision-table tr[data-field-status]>td:first-child{box-shadow:inset 4px 0 var(--hw24-status-ink,transparent)}
+            .hw24-editor .hw24-decision-table [data-field-edit]{background:var(--hw24-status-bg);color:var(--hw24-status-ink);box-shadow:inset 0 0 0 1px var(--hw24-status-ink);font-weight:600}
             .hw24-editor [data-field-status="green"]{--hw24-status-bg:#d7f1e2;--hw24-status-ink:#145638;--hw24-status-row:#f0faf4}
+            .hw24-editor [data-field-status="changed"]{--hw24-status-bg:#aeeada;--hw24-status-ink:#075647;--hw24-status-row:#d5f4eb}
             .hw24-editor [data-field-status="yellow"]{--hw24-status-bg:#ffe8a3;--hw24-status-ink:#694210;--hw24-status-row:#fff9e6}
             .hw24-editor [data-field-status="red"]{--hw24-status-bg:#ffe0e0;--hw24-status-ink:#8f2330;--hw24-status-row:#fff1f2}
             .hw24-editor .hw24-foot{background:var(--hw24-soft);border:1px solid var(--hw24-border);border-radius:12px;padding:15px 18px;font-size:12px;line-height:1.65;color:var(--hw24-muted)}
@@ -82,6 +84,7 @@
             html.dark .hw24-editor .hw24-warning{background:#713f12;color:#ffedd5}
             html.dark .hw24-editor .hw24-alert{background:#453516;color:#fde68a;border-color:#78571d}
             html.dark .hw24-editor [data-field-status="green"]{--hw24-status-bg:#164e37;--hw24-status-ink:#ccf7dd;--hw24-status-row:#172e28}
+            html.dark .hw24-editor [data-field-status="changed"]{--hw24-status-bg:#126252;--hw24-status-ink:#dafdf3;--hw24-status-row:#163b35}
             html.dark .hw24-editor [data-field-status="yellow"]{--hw24-status-bg:#574019;--hw24-status-ink:#ffebaf;--hw24-status-row:#312a1e}
             html.dark .hw24-editor [data-field-status="red"]{--hw24-status-bg:#612c38;--hw24-status-ink:#ffe0e3;--hw24-status-row:#382329}
             .hw24-editor a:focus-visible,.hw24-editor button:focus-visible,.hw24-editor summary:focus-visible{outline:3px solid #60a5fa;outline-offset:2px}
@@ -365,9 +368,11 @@
             <section class="hw24-panel" aria-label="Datenqualität und Pflegevorschläge">
                 <div class="hw24-panel-head"><h3>Datenqualität &amp; Pflegevorschläge</h3></div>
                 <div style="padding:16px;display:grid;gap:12px">
-                    @if(($lookup['jtl_status']??'')==='current_snapshot' && count($lookup['matches']??[])===1)
+                    @if(!$updateReview && ($lookup['jtl_status']??'')==='current_snapshot' && count($lookup['matches']??[])===1)
                         @php
-                            $missingRequired=array_filter(\App\Services\HubFieldPolicy::required(),fn($f)=>!in_array($fieldReview['fields'][$f]['state']??'unverified',['value','observed_reference'],true));
+                            $missingRequired=array_filter(\App\Services\HubFieldPolicy::required(),fn($f)=>
+                                !in_array($fieldReview['fields'][$f]['state']??'unverified',['value','observed_reference'],true) &&
+                                ($f!=='Brutto-VK' || !isset($fieldReview['gross_calculation']['value'])));
                         @endphp
                         @if($missingRequired)
                             <div role="status" class="hw24-alert">
@@ -402,11 +407,19 @@
                                         $allOptions[$f]=$updateOptions[$f]??[];
                                         $states[$f]=match($qualityRows[$f]['state']){'value','observed_reference'=>'Vorhanden','calculated'=>'Berechneter Wert · kein JTL-Original','empty_snapshot'=>'Noch keine belegte Ergänzung','reference'=>'Klartext prüfen',default=>'Quelle / Zuordnung offen'}.' · '.$qualityRows[$f]['source'];
                                     }
+                                    $taxToken=$updateSelection['Steuerklasse']??null;
+                                    $taxChoice=is_string($taxToken)?($updateOptions['Steuerklasse'][$taxToken]['value']??null):null;
+                                    $grossUsesOldTax=($qualityRows['Brutto-VK']['state']??null)==='calculated' && is_string($taxChoice) &&
+                                        !\App\Services\HubArticleFieldEditor::isCurrentTaxClass($updateReview['Steuerklasse']??[],$taxChoice);
                                 @endphp
+                                @if($grossUsesOldTax)
+                                    <p class="hw24-alert" role="status">Der berechnete Brutto-VK gilt für die bisherige Steuerklasse. Prüfe den Brutto-VK in JTL, wenn Du die Steuerklasse änderst.</p>
+                                @endif
                                 <p><strong>{{ count($required) }} Pflichtfelder · {{ count($qualityRows) }} Zielfelder</strong> · Pflichtfelder zuerst. Änderungen werden erst mit dem Export freigegeben. Bei nicht bestätigten Istwerten den Ameise-Import besonders prüfen. Bei manueller Eingabe die Rechercheauswahl desselben Feldes auf Nein lassen.</p>
                                 <div class="hw24-decision-legend" aria-label="Bedeutung der Feldmarkierungen">
                                     <span class="hw24-field-status" data-field-status="green">Stimmt mit einer Artikelquelle überein</span>
-                                    <span class="hw24-field-status" data-field-status="yellow">Änderung oder Abweichung prüfen</span>
+                                    <span class="hw24-field-status" data-field-status="changed">Änderung vorgemerkt</span>
+                                    <span class="hw24-field-status" data-field-status="yellow">Abweichung oder Eingabe prüfen</span>
                                     <span class="hw24-field-status" data-field-status="red">Pflichtwert fehlt</span>
                                 </div>
                                 @include('filament.partials.hub-field-decisions',[

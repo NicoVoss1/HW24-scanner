@@ -44,7 +44,7 @@ final class ArticleFieldStatusTest extends TestCase
             'Steuerklasse' => ['green', 'Stimmt überein'],
             'Artikelgewicht' => ['yellow', 'Abweichung prüfen'],
             'Artikeltyp' => ['red', 'Pflichtwert unbelegt'],
-            'Kategorie Ebene 1' => ['yellow', 'Änderung vorgemerkt'],
+            'Kategorie Ebene 1' => ['changed', 'Änderung vorgemerkt'],
             'Hersteller' => ['neutral', 'Abgleich offen'],
             'Brutto-VK' => ['neutral', 'Berechnet'],
         ] as $field => [$tone, $label]) {
@@ -52,6 +52,7 @@ final class ArticleFieldStatusTest extends TestCase
             self::assertSame(1, preg_match('/<tr wire:key="existing-update-'.$key.'".*?<\/tr>/s', $html, $row));
             self::assertStringContainsString('data-field-status="'.$tone.'"', $row[0]);
             self::assertStringContainsString($label, $row[0]);
+            self::assertSame($tone === 'changed', str_contains($row[0], 'data-field-edit'));
         }
     }
 
@@ -77,7 +78,10 @@ final class ArticleFieldStatusTest extends TestCase
         $current = ['state' => 'value', 'value' => '0.09'];
         $match = ['matching' => ['value' => '0.09']];
         self::assertSame('green', HubArticleFieldStatus::forRow('Artikelgewicht', $current, true, $match, null, '0,09')['tone']);
-        self::assertSame('Änderung vorgemerkt', HubArticleFieldStatus::forRow('Artikelgewicht', $current, true, $match, null, '0,10')['label']);
+        self::assertSame(
+            ['tone' => 'changed', 'label' => 'Änderung vorgemerkt', 'control' => 'manual'],
+            HubArticleFieldStatus::forRow('Artikelgewicht', $current, true, $match, null, '0,10')
+        );
         self::assertSame('Eine Eingabe wählen', HubArticleFieldStatus::forRow('Artikelgewicht', $current, true, $match, 'suggestion', '0,10')['label']);
         self::assertSame('red', HubArticleFieldStatus::forRow('Artikelgewicht', ['state' => 'empty_snapshot'], true, [], null, 'kein Gewicht')['tone']);
     }

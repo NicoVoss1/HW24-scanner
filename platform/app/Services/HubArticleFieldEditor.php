@@ -61,12 +61,28 @@ final class HubArticleFieldEditor
         return $out;
     }
 
+    public static function isCurrentTaxClass(array $current, string $candidate): bool
+    {
+        $state = $current['state'] ?? null;
+        if (!in_array($state, ['value', 'observed_reference'], true)) {
+            return false;
+        }
+
+        $name = trim((string) ($current['value'] ?? ''));
+        if ($state === 'observed_reference') {
+            $name = preg_replace('/ \(ID \d+\)$/D', '', $name) ?? $name;
+        }
+
+        return $name !== '' && mb_strtolower($name) === mb_strtolower(trim($candidate));
+    }
+
     /** Existing reference names or documented choices. Not a claim that the current JTL value is known. */
     public static function referenceOptions(array $current,array $refs,array $observations,array $manufacturers=[],array $lists=[]):array
     {
         $out=[];
         $add=static function(string $f,mixed $v,string $source)use(&$out,$current){
             if(!is_string($v)||trim($v)===''||mb_strlen($v)>300||preg_match('/^[=+\-@]/u',$v))return;
+            if($f==='Steuerklasse'&&self::isCurrentTaxClass($current[$f]??[],$v))return;
             if(($current[$f]['state']??null)==='value'&&trim((string)$current[$f]['value'])===$v)return;
             $out[$f][hash('sha256',$f."\0".$v)]=self::option($current,$f,$v,$source);
         };

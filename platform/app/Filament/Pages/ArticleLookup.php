@@ -8,6 +8,7 @@ use App\Services\ScanResearchPresentation;
 use App\Services\HubPeerMirror;
 use App\Services\HubArticleMirror;
 use App\Services\HubArticleFieldStatus;
+use App\Services\HubExistingArticleExport;
 use App\Services\HubResearchEvidence;
 use App\Services\HubAiEvidence;
 use App\Services\HubSeoDefaults;
@@ -266,11 +267,11 @@ final class ArticleLookup extends Page
     public function clearExistingSelections():void
     {
         abort_unless(QueryAuditWorkbench::canAccess(),403);
-        $this->updateSelection=[];$this->manualFields=[];$this->confirmUpdateExport=false;
+        $this->updateSelection=[];$this->manualFields=[];$this->confirmUpdateExport=false;$this->updateMessage='';
     }
 
-    public function updatedUpdateSelection():void{$this->confirmUpdateExport=false;}
-    public function updatedManualFields():void{$this->confirmUpdateExport=false;}
+    public function updatedUpdateSelection():void{$this->confirmUpdateExport=false;$this->updateMessage='';}
+    public function updatedManualFields():void{$this->confirmUpdateExport=false;$this->updateMessage='';}
 
     /** One action: reuse sources, queue only missing catalog, show archived offers in place. */
     public function researchAll(LegacyReadBridge $bridge,HubArticleMirror $mirror):void
@@ -325,12 +326,14 @@ final class ArticleLookup extends Page
         try{
             $context=$this->existingUpdateContext($bridge,$mirror,$this->updateIdentity);
             $fresh=$context['options'];
-            foreach($this->updateSelection as $f=>$token){
+            $selection=HubExistingArticleExport::withoutUnchangedTaxSelection(
+                $this->updateSelection,$this->updateOptions,$this->updateReview['Steuerklasse']??[],$context['current']['Steuerklasse']??[]
+            );
+            foreach($selection as $f=>$token){
                 if($token==='')continue;
                 if(!is_string($token)||!isset($this->updateOptions[$f][$token],$fresh[$f][$token])||
                     $fresh[$f][$token]!==$this->updateOptions[$f][$token])throw new \RuntimeException('Source or field changed');
             }
-            $selection=$this->updateSelection;
             try{$manual=\App\Services\HubArticleFieldEditor::manualOptions($context['current'],$this->manualFields);}
             catch(\RuntimeException $e){$this->confirmUpdateExport=false;$this->updateMessage='Manuelle Eingaben prüfen: '.$e->getMessage();return;}
             foreach($manual as $f=>$opts){
@@ -340,8 +343,20 @@ final class ArticleLookup extends Page
             }
             $patch=\App\Services\HubFieldDecisions::resolve($fresh,$selection);
             $missing=\App\Services\HubFieldPolicy::missingAfterUpdate($context['current'],$patch['fields']);
-            if($missing){$this->confirmUpdateExport=false;$this->updateMessage='Pflichtfelder offen: '.implode(', ',$missing).'. Kein vollständiger Aktualisierungsexport.';return;}
-            $csv=\App\Services\HubExistingArticleExport::csv($this->updateIdentity['artikelnummer'],$selection,$fresh);
+            if($missing){
+                $this->confirmUpdateExport=false;
+                $this->updateMessage='Pflichtfelder offen: '.implode(', ',$missing).'.';
+                if(in_array('Brutto-VK',$missing,true)&&isset($patch['fields']['Steuerklasse'])&&($context['current']['Brutto-VK']['state']??null)==='calculated'){
+                    $this->updateMessage.=' Der angezeigte Brutto-VK gilt für die bisherige Steuerklasse. Wähle „Nein · unverändert“ oder prüfe Steuerklasse und Brutto-VK in JTL.';
+                }
+                return;
+            }
+            if(!$patch['fields']){
+                $this->confirmUpdateExport=false;
+                $this->updateMessage='Keine Änderungen für den Export ausgewählt.';
+                return;
+            }
+            $csv=HubExistingArticleExport::csv($this->updateIdentity['artikelnummer'],$selection,$fresh);
         }catch(\Throwable){
             $this->confirmUpdateExport=false;
             $this->updateMessage='Export gestoppt: Auswahl leer, Quelle oder JTL-Feld verändert. Vorschläge erneut laden.';
