@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\User;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
@@ -48,7 +49,10 @@ final class ArticleWorkspaceLayoutTest extends TestCase
             }
             self::assertStringContainsString($marker, $template);
         }
-        self::assertStringNotContainsString('wire:poll', $template);
+        // Only the pending shared job status may poll. No provider polling or automatic paid query.
+        self::assertSame(1,substr_count($template,'wire:poll'));
+        self::assertStringContainsString("@if(in_array(\$queueReview['status']??null,['queued','leased','retry'],true))",$template);
+        self::assertStringContainsString('wire:poll.15s="pollArticleResearch"',$template);
         self::assertStringNotContainsString('wire:init', $template);
         self::assertStringNotContainsString('chmod -R', $template);
         self::assertStringContainsString('Keine automatische EUR-Annahme', $template);
@@ -65,6 +69,24 @@ final class ArticleWorkspaceLayoutTest extends TestCase
             ->assertSee('01 · Artikel finden')
             ->assertSee('03 · JTL-Originalfelder und Kontopreise')
             ->assertSee('04 · Amazon Selling Partner API');
+        Http::assertNothingSent();
+        Livewire::test(ArticleLookup::class)->call('pollArticleResearch');
+        Http::assertNothingSent();
+    }
+
+    public function test_operator_can_see_the_ameise_help_and_saved_list_before_searching(): void
+    {
+        config()->set('hw24_legacy.admin_email', 'operator@example.test');
+        $operator = new User(['email' => 'operator@example.test']);
+        $operator->id = 678945;
+        $this->actingAs($operator);
+        Http::preventStrayRequests();
+
+        Livewire::test(ArticleLookup::class)
+            ->assertSee('Ameise-Hilfe')
+            ->assertSee('Sammelliste für Ameise')
+            ->assertSee('In Sammelliste speichern');
+
         Http::assertNothingSent();
     }
 }
