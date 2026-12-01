@@ -44,6 +44,37 @@ final class HubArticleMirror
         return $response;
     }
 
+    /** Recheck a whole batch in one fresh, consistent mirror read. */
+    public function updateTargets(array $numbers): array
+    {
+        if (!$numbers || count($numbers) > HubArticleUpdateBatch::LIMIT) {
+            throw new RuntimeException('Invalid update batch');
+        }
+        $db = HubPeerMirror::connect();
+        $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $db->beginTransaction();
+        try {
+            $m = self::meta($db);
+            $parameters = implode(',', array_fill(0, count($numbers), '?'));
+            $q = $db->prepare("SELECT d.jtl_article_id,d.artikelnummer,d.ean,x.dMod
+                FROM hw24_hub_article_details d LEFT JOIN hw24_hub_history_extended x
+                ON x.source_id=d.source_id AND x.jtl_article_id=d.jtl_article_id
+                WHERE d.source_id=? AND d.artikelnummer IN ($parameters)");
+            $q->execute([$m['source_id'], ...$numbers]);
+            $rows = [];
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $rows[mb_strtolower(trim((string) $row['artikelnummer']))][] = $row;
+            }
+            $db->commit();
+            return ['snapshot' => (string) $m['last_completed_utc'], 'rows' => $rows];
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
     /** Exact operator-specified label, case insensitive; no substring matches. */
     public static function hasTemplateLabel(string $labels): bool
     {

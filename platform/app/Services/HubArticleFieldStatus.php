@@ -63,7 +63,10 @@ final class HubArticleFieldStatus
         $old = trim((string) ($current['value'] ?? ''));
         $hasManual = $manual !== null && $manual !== '';
         $manualValue = $hasManual ? HubArticleFieldEditor::manualValue($field, $manual) : null;
-        $manualChange = $manualValue !== null && ($state !== 'value' || $manualValue !== $old);
+        $manualChange = $manualValue !== null && !self::matchesCurrent($field, $current, $manualValue);
+        if (is_string($selected) && self::matchesCurrent($field, $current, $selected)) {
+            $selected = null;
+        }
 
         if ($required && $old === '' && $selected === null && !$manualChange) {
             return ['tone' => 'red', 'label' => $state === 'empty_snapshot' ? 'Pflichtfeld leer' : 'Pflichtwert unbelegt'];
@@ -92,10 +95,25 @@ final class HubArticleFieldStatus
         }];
     }
 
+    public static function matchesCurrent(string $field, array $entry, string $value): bool
+    {
+        $old = trim((string) ($entry['value'] ?? ''));
+        if ($old === '' || !in_array($entry['state'] ?? null, ['value', 'observed_reference'], true)) {
+            return false;
+        }
+        if ($entry['state'] === 'observed_reference') {
+            $old = preg_replace('/ \(ID \d+\)$/D', '', $old) ?? $old;
+        }
+        return self::equivalent($field, $old, $value);
+    }
+
     private static function equivalent(string $field, string $left, string $right): bool
     {
         $left = trim($left);
         $right = trim($right);
+        if ($left === $right) {
+            return true;
+        }
         if ($field === 'Hersteller') {
             return HubManufacturerPolicy::equivalent($left, $right);
         }
@@ -104,6 +122,10 @@ final class HubArticleFieldStatus
         }
         if (in_array($field, [...HubArticleFieldEditor::NUMERIC, 'Brutto-VK'], true)) {
             return self::decimal($left) === self::decimal($right);
+        }
+        if (in_array($field, HubArticleFieldEditor::FLAGS, true)) {
+            $flags = ['Y' => '1', '1' => '1', 'N' => '0', '0' => '0'];
+            return isset($flags[$left], $flags[$right]) && $flags[$left] === $flags[$right];
         }
 
         return $left === $right;

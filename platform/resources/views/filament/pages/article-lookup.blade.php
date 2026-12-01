@@ -115,6 +115,9 @@
         </nav>
 
         <div class="hw24-stack">
+            @if(\App\Filament\Pages\QueryAuditWorkbench::canAccess())
+                @include('filament.partials.hub-ameise-update-help')
+            @endif
             @if($referenceReview && \App\Filament\Pages\QueryAuditWorkbench::canAccess())
             <section class="hw24-panel">
                 <div class="hw24-panel-head"><h3>Gemeinsame Referenzrecherche · {{ $referenceEan }}</h3></div>
@@ -197,6 +200,10 @@
                     @endif
                 </div>
             </section>
+
+            @if(\App\Filament\Pages\QueryAuditWorkbench::canAccess())
+                @include('filament.partials.hub-ameise-update-batch')
+            @endif
 
             @if(count($lookup['matches'] ?? [])===1 && ($lookup['jtl_status']??'')==='current_snapshot')
             <section class="hw24-panel" aria-labelledby="hw24-evidence-heading">
@@ -429,7 +436,11 @@
                                     'decisionReview'=>$qualityRows,'decisionComparison'=>$updateComparison,
                                     'decisionSelections'=>$updateSelection,'decisionManualValues'=>$manualFields,
                                 ])
-                                <x-filament::button color="gray" wire:click="clearExistingSelections">Alle Entscheidungen zurücksetzen</x-filament::button>
+                                <div class="hw24-toolbar">
+                                    <x-filament::button wire:click="saveBatchArticle" wire:loading.attr="disabled">{{ $batchEditingId === $updateIdentity['jtl_article_id'] ? 'Änderungen in Sammelliste speichern' : 'In Sammelliste speichern' }}</x-filament::button>
+                                    <a class="hw24-link" href="#hw24-ameise-batch">Zur Sammelliste</a>
+                                    <x-filament::button color="gray" wire:click="clearExistingSelections">Alle Entscheidungen zurücksetzen</x-filament::button>
+                                </div>
                                 <label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input type="checkbox" wire:model.live="confirmUpdateExport"> Ich habe die ausgewählten Werte geprüft und importiere ausschließlich als Aktualisierung vorhandener Artikel.</label>
                                 <x-filament::button wire:click="downloadExistingUpdate" wire:loading.attr="disabled"  :disabled="!$confirmUpdateExport">Ameise-Aktualisierungsdatei herunterladen</x-filament::button>
                             @endif

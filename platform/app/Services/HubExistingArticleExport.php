@@ -109,21 +109,78 @@ final class HubExistingArticleExport
     public static function csv(string $number,array $selected,array $options):string
     {
         if(trim($number)===''||count($selected)>count(self::FIELDS))throw new \RuntimeException('Invalid article update');
-        $patch=HubFieldDecisions::resolve($options,$selected);
-        $headers=['Artikelnummer'];$values=[$number];
-        foreach(self::FIELDS as $f){
-            if(!isset($patch['fields'][$f]))continue;
-            $v=$patch['fields'][$f];
-            if(!is_string($v)||trim($v)==='')throw new \RuntimeException('Empty update');
-            $headers[]=$f;$values[]=$v;
+        return array_values(self::csvFiles([['number'=>$number,'fields'=>HubFieldDecisions::resolve($options,$selected)['fields']]]))[0];
+    }
+
+    /** A reviewed value which equals the current value needs no CSV column. */
+    public static function changes(array $current, array $fields): array
+    {
+        return array_filter($fields, static fn (string $value, string $field) =>
+            !HubArticleFieldStatus::matchesCurrent($field, $current[$field] ?? [], $value), ARRAY_FILTER_USE_BOTH);
+    }
+
+    /** One CSV per identical set of changed fields. Never insert an empty cell. */
+    public static function csvFiles(array $rows): array
+    {
+        $groups = [];
+        $numbers = [];
+        foreach ($rows as $row) {
+            $number = $row['number'];
+            $fields = $row['fields'];
+            $key = mb_strtolower(trim($number));
+            if (isset($numbers[$key]) || !$fields || array_diff(array_keys($fields), self::FIELDS)) {
+                throw new \RuntimeException('Ungültige oder doppelte Änderung für den Export.');
+            }
+            $numbers[$key] = true;
+            $headers = array_values(array_intersect(self::FIELDS, array_keys($fields)));
+            $group = implode("\0", $headers);
+            if (!isset($groups[$group])) {
+                $groups[$group] = "\xEF\xBB\xBF".self::csvLine(['Artikelnummer', ...$headers]);
+            }
+            $groups[$group] .= self::csvLine([$number, ...array_map(static fn (string $field) => $fields[$field], $headers)]);
         }
-        foreach($selected as $f=>$token)if(!in_array($f,self::FIELDS,true))throw new \RuntimeException('Unknown field');
-        if(count($headers)<2)throw new \RuntimeException('No changes selected');
-        $esc=static function(string $v):string{
+        $files = [];
+        foreach (array_values($groups) as $index => $csv) {
+            $files[sprintf('HW24_Ameise_Bestandsartikel_%03d.csv', $index + 1)] = $csv;
+        }
+        return $files;
+    }
+
+    private static function csvLine(array $values): string
+    {
+        $escape=static function(string $v):string{
             $v=trim(preg_replace('/[\r\n\x00-\x1f\x7f]/u',' ',$v)??'');
             if($v===''||preg_match('/^[=+\-@]/u',$v))throw new \RuntimeException('Unsafe CSV value');
             return '"'.str_replace('"','""',$v).'"';
         };
-        return "\xEF\xBB\xBF".implode(';',array_map($esc,$headers))."\r\n".implode(';',array_map($esc,$values))."\r\n";
+        return implode(';',array_map($escape,$values))."\r\n";
+    }
+
+    public static function zipFiles(array $files): string
+    {
+        $dir = sys_get_temp_dir().'/hw24-ameise-'.bin2hex(random_bytes(16));
+        if (!mkdir($dir, 0700)) {
+            throw new \RuntimeException('ZIP-Verzeichnis nicht verfügbar.');
+        }
+        $path = $dir.'/Ameise.zip';
+        try {
+            $archive = new \PharData($path, 0, null, \Phar::ZIP);
+            $archive->startBuffering();
+            foreach ($files as $name => $csv) {
+                $archive->addFromString($name, $csv);
+            }
+            $archive->stopBuffering();
+            unset($archive);
+            $bytes = file_get_contents($path);
+            if (!is_string($bytes) || $bytes === '') {
+                throw new \RuntimeException('ZIP konnte nicht erstellt werden.');
+            }
+            return $bytes;
+        } finally {
+            if (is_file($path)) {
+                unlink($path);
+            }
+            rmdir($dir);
+        }
     }
 }

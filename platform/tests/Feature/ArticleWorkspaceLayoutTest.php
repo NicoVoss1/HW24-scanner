@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\User;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
@@ -70,6 +71,22 @@ final class ArticleWorkspaceLayoutTest extends TestCase
             ->assertSee('04 · Amazon Selling Partner API');
         Http::assertNothingSent();
         Livewire::test(ArticleLookup::class)->call('pollArticleResearch');
+        Http::assertNothingSent();
+    }
+
+    public function test_operator_can_see_the_ameise_help_and_saved_list_before_searching(): void
+    {
+        config()->set('hw24_legacy.admin_email', 'operator@example.test');
+        $operator = new User(['email' => 'operator@example.test']);
+        $operator->id = 678945;
+        $this->actingAs($operator);
+        Http::preventStrayRequests();
+
+        Livewire::test(ArticleLookup::class)
+            ->assertSee('Ameise-Hilfe')
+            ->assertSee('Sammelliste für Ameise')
+            ->assertSee('In Sammelliste speichern');
+
         Http::assertNothingSent();
     }
 }

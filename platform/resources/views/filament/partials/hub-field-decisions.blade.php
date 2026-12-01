@@ -15,7 +15,7 @@
                 $required=in_array($field,$decisionRequired??[],true);
                 $comparison=$decisionComparison[$field]??[];
                 $selection=$decisionSelections[$field]??null;
-                $selected=is_string($selection)&&isset($options[$selection])?$selection:null;
+                $selected=is_string($selection)?($options[$selection]['value']??null):null;
                 $status=isset($decisionReview)?\App\Services\HubArticleFieldStatus::forRow(
                     $field,$decisionReview[$field]??[],$required,$comparison,$selected,$decisionManualValues[$field]??null
                 ):null;

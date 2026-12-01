@@ -97,6 +97,7 @@ final class ScanResearchPresentation
             'Bestandsführung aktiv'=>'cLagerAktiv','Überverkäufe möglich'=>'cLagerKleinerNull',
             'Stückzahl teilbar'=>'cTeilbar','Zusätzliche Bearbeitungszeit'=>'nBearbeitungszeit',
             'Beschaffungszeit automatisch ermitteln'=>'nAutomatischeLiefertageberechnung',
+            'Beschaffungszeit manuell setzen'=>'nLiefertageWennAusverkauft',
             'Top-Artikel'=>'cTopArtikel','Neu im Sortiment'=>'cNeu'];
         $fields=[];
         foreach(ScanResearch::FIELDS as $field){

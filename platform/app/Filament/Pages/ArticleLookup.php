@@ -7,8 +7,12 @@ use App\Services\LegacyReadBridge;
 use App\Services\ScanResearchPresentation;
 use App\Services\HubPeerMirror;
 use App\Services\HubArticleMirror;
+use App\Services\HubArticleFieldEditor;
 use App\Services\HubArticleFieldStatus;
+use App\Services\HubArticleUpdateBatch;
 use App\Services\HubExistingArticleExport;
+use App\Services\HubFieldDecisions;
+use App\Services\HubFieldPolicy;
 use App\Services\HubResearchEvidence;
 use App\Services\HubAiEvidence;
 use App\Services\HubSeoDefaults;
@@ -46,6 +50,10 @@ final class ArticleLookup extends Page
     #[Locked] public array $catalogEvidence=[];
     public bool $confirmUpdateExport=false;
     public string $updateMessage='';
+    #[Locked] public string $batchEditingId = '';
+    #[Locked] public int $batchEditingRevision = 0;
+    #[Locked] public string $batchMessage = '';
+    #[Locked] public array $batchIssues = [];
     #[Locked] public array $fieldReview = [];
     #[Locked] public array $referenceReview = [];
     #[Locked] public string $referenceEan = '';
@@ -85,6 +93,7 @@ final class ArticleLookup extends Page
     public function searchNameOrAsin(HubArticleMirror $mirror):void
     {
         abort_unless(QueryAuditWorkbench::canAccess(),403);
+        $this->reset(['batchEditingId', 'batchEditingRevision']);
         $this->reset(['lookup','fieldReview','referenceReview','referenceEan','articleStock','articleOffers','articleCatalog','catalogEvidence','amazonRetryAt','manualAiResult','confirmArticleAi','updateOptions','updateIdentity','updateReview','updateComparison','updateSelection','manualFields','confirmUpdateExport','updateMessage','amazon','ai','existingEvidence','articleRelated','sourceState','sourceRows','sourceNextOffset','sourceQuery','seoSuggestions','peerReview','queueReview','sharedResearchReview','categoryProposal','pflegeMessage']);
         $this->nameMatches=[];$this->nameSearchMessage='';$this->resetErrorBag('identifier');
         try{
@@ -102,6 +111,7 @@ final class ArticleLookup extends Page
     }
     public function findArticle(LegacyReadBridge $bridge,HubArticleMirror $mirror): void
     {
+        $this->reset(['batchEditingId', 'batchEditingRevision']);
         $this->reset(['nameMatches','nameSearchMessage','lookup', 'amazon', 'ai','articleStock','articleOffers','manualAiResult','confirmArticleAi','articleCatalog','catalogEvidence','amazonRetryAt', 'sourceState', 'sourceRows', 'sourceNextOffset', 'sourceQuery', 'existingEvidence', 'articleRelated','fieldReview','referenceReview','referenceEan','seoSuggestions','peerReview','queueReview','sharedResearchReview','categoryProposal','pflegeMessage','updateOptions','updateIdentity','updateReview','updateComparison','updateSelection','manualFields','confirmUpdateExport','updateMessage']);
         $id = trim($this->identifier);
         if (! preg_match('/^[\pL\pN][\pL\pN._\/-]{1,63}$/uD', $id)) {
@@ -231,6 +241,8 @@ final class ArticleLookup extends Page
         $choices=\App\Services\HubArticleFieldEditor::referenceOptions($current,$same,$observations,$manufacturers,$lists);
         foreach([$extra,$choices] as $set)foreach($set as $f=>$values)$options[$f]=($options[$f]??[])+$values;
         return ['options'=>$options,'current'=>$current,'originalRows'=>$same,
+            'name'=>$article['artikelname'],'snapshot'=>(string)($raw['snapshot_at']??''),
+            'modified'=>(string)($raw['matches'][0]['jtl_source_fields']['dMod']??''),
             'catalog'=>$catalog?['id'=>$catalog['id'],'at'=>$catalog['at'],'item'=>$catalog['item'],'facts'=>\App\Services\HubCatalogFacts::productFields($catalog)]:[]];
     }
 
@@ -325,38 +337,22 @@ final class ArticleLookup extends Page
         if(!$this->confirmUpdateExport||!$this->updateIdentity)return;
         try{
             $context=$this->existingUpdateContext($bridge,$mirror,$this->updateIdentity);
-            $fresh=$context['options'];
-            $selection=HubExistingArticleExport::withoutUnchangedTaxSelection(
-                $this->updateSelection,$this->updateOptions,$this->updateReview['Steuerklasse']??[],$context['current']['Steuerklasse']??[]
-            );
-            foreach($selection as $f=>$token){
-                if($token==='')continue;
-                if(!is_string($token)||!isset($this->updateOptions[$f][$token],$fresh[$f][$token])||
-                    $fresh[$f][$token]!==$this->updateOptions[$f][$token])throw new \RuntimeException('Source or field changed');
-            }
-            try{$manual=\App\Services\HubArticleFieldEditor::manualOptions($context['current'],$this->manualFields);}
-            catch(\RuntimeException $e){$this->confirmUpdateExport=false;$this->updateMessage='Manuelle Eingaben prüfen: '.$e->getMessage();return;}
-            foreach($manual as $f=>$opts){
-                if(($this->updateReview[$f]??null)!==($context['current'][$f]??null))throw new \RuntimeException('Manueller Altwert verändert');
-                if(!empty($selection[$f])){$this->confirmUpdateExport=false;$this->updateMessage='Bitte pro Feld entweder Recherchewert oder manuelle Eingabe auswählen: '.$f;return;}
-                $fresh[$f]=($fresh[$f]??[])+$opts;$selection[$f]=(string)array_key_first($opts);
-            }
-            $patch=\App\Services\HubFieldDecisions::resolve($fresh,$selection);
-            $missing=\App\Services\HubFieldPolicy::missingAfterUpdate($context['current'],$patch['fields']);
-            if($missing){
-                $this->confirmUpdateExport=false;
-                $this->updateMessage='Pflichtfelder offen: '.implode(', ',$missing).'.';
-                if(in_array('Brutto-VK',$missing,true)&&isset($patch['fields']['Steuerklasse'])&&($context['current']['Brutto-VK']['state']??null)==='calculated'){
-                    $this->updateMessage.=' Der angezeigte Brutto-VK gilt für die bisherige Steuerklasse. Wähle „Nein · unverändert“ oder prüfe Steuerklasse und Brutto-VK in JTL.';
+            $review = $this->reviewedUpdate($context);
+            if ($review['missing']) {
+                $message = 'Pflichtfelder offen: '.implode(', ', $review['missing']).'.';
+                if (in_array('Brutto-VK',$review['missing'],true) && isset($review['fields']['Steuerklasse']) &&
+                    ($context['current']['Brutto-VK']['state']??null)==='calculated') {
+                    $message .= ' Der angezeigte Brutto-VK gilt für die bisherige Steuerklasse. Wähle „Nein · unverändert“ oder prüfe Steuerklasse und Brutto-VK in JTL.';
                 }
-                return;
+                throw new \DomainException($message);
             }
-            if(!$patch['fields']){
-                $this->confirmUpdateExport=false;
-                $this->updateMessage='Keine Änderungen für den Export ausgewählt.';
-                return;
-            }
-            $csv=HubExistingArticleExport::csv($this->updateIdentity['artikelnummer'],$selection,$fresh);
+            $csv = array_values(HubExistingArticleExport::csvFiles([
+                ['number' => $this->updateIdentity['artikelnummer'], 'fields' => $review['fields']],
+            ]))[0];
+        }catch(\DomainException $e){
+            $this->confirmUpdateExport=false;
+            $this->updateMessage=$e->getMessage();
+            return;
         }catch(\Throwable){
             $this->confirmUpdateExport=false;
             $this->updateMessage='Export gestoppt: Auswahl leer, Quelle oder JTL-Feld verändert. Vorschläge erneut laden.';
@@ -367,6 +363,225 @@ final class ArticleLookup extends Page
         return response()->streamDownload(static function()use($csv):void{echo $csv;},
             'HW24_Ameise_Bestandsartikel_AKTUALISIERUNG.csv',
             ['Content-Type'=>'text/csv; charset=UTF-8','Cache-Control'=>'private, no-store']);
+    }
+
+    private function reviewedUpdate(array $context, bool $allowEmpty = false): array
+    {
+        $fresh = $context['options'];
+        $current = $context['current'];
+        $selection = HubExistingArticleExport::withoutUnchangedTaxSelection(
+            $this->updateSelection, $this->updateOptions, $this->updateReview['Steuerklasse'] ?? [], $current['Steuerklasse'] ?? []
+        );
+        foreach ($selection as $field => $token) {
+            if ($token === '') {
+                continue;
+            }
+            if (!is_string($token) || !isset($this->updateOptions[$field][$token], $fresh[$field][$token]) ||
+                $fresh[$field][$token] !== $this->updateOptions[$field][$token]) {
+                throw new \DomainException('Eine Quelle oder ein Istwert hat sich geändert. Lade die Vorschläge erneut.');
+            }
+        }
+        try {
+            $manual = HubArticleFieldEditor::manualOptions($current, $this->manualFields);
+        } catch (\RuntimeException $e) {
+            throw new \DomainException($e->getMessage(), 0, $e);
+        }
+        foreach ($manual as $field => $options) {
+            $token = (string) array_key_first($options);
+            if (!HubExistingArticleExport::changes($current, [$field => $options[$token]['value']])) {
+                unset($manual[$field]);
+                continue;
+            }
+            if (($this->updateReview[$field] ?? null) !== ($current[$field] ?? null)) {
+                throw new \DomainException('Der Istwert hat sich geändert: '.$field.'. Lade den Artikel erneut.');
+            }
+            if (!empty($selection[$field])) {
+                throw new \DomainException('Bitte pro Feld entweder den Recherchewert oder eine manuelle Eingabe wählen: '.$field.'.');
+            }
+            $fresh[$field] = $options + ($fresh[$field] ?? []);
+            $selection[$field] = $token;
+        }
+        $fields = HubExistingArticleExport::changes($current, HubFieldDecisions::resolve($fresh,$selection)['fields']);
+        if (!$fields && !$allowEmpty) {
+            throw new \DomainException('Keine Änderungen ausgewählt.');
+        }
+        $required = HubFieldPolicy::required();
+        $missing = HubFieldPolicy::missingAfterUpdate($current, $fields, $required);
+        $choices = [];
+        $baseline = [];
+        foreach ($fields as $field => $value) {
+            $baseline[$field] = hash('sha256', serialize($current[$field] ?? null));
+            if (!isset($manual[$field])) {
+                $choices[$field] = hash('sha256', serialize($fresh[$field][$selection[$field]]));
+            }
+        }
+
+        return compact('fields', 'required', 'missing', 'choices', 'baseline');
+    }
+
+    protected function getViewData(): array
+    {
+        $batchData = null;
+        if (QueryAuditWorkbench::canAccess()) {
+            try {
+                $batchData = app(HubArticleUpdateBatch::class)->read((string) auth()->id());
+                $required = HubFieldPolicy::required();
+                foreach ($batchData['rows'] as $id => &$row) {
+                    $row['issue'] = ($this->batchIssues[$id] ?? null) === $row['revision'] ? 'JTL-Stand geändert oder nicht eindeutig' :
+                        ($row['required'] !== $required ? 'Pflichtfelder erneut prüfen' : '');
+                }
+                unset($row);
+            } catch (\Throwable) {
+                $batchData = null;
+            }
+        }
+        return ['batchData' => $batchData];
+    }
+
+    public function saveBatchArticle(LegacyReadBridge $bridge, HubArticleMirror $mirror, HubArticleUpdateBatch $batch): void
+    {
+        abort_unless(QueryAuditWorkbench::canAccess(),403);
+        if (!$this->updateIdentity) {
+            return;
+        }
+        try {
+            $context = $this->existingUpdateContext($bridge,$mirror,$this->updateIdentity);
+            $review = $this->reviewedUpdate($context, allowEmpty: true);
+            $id = $this->updateIdentity['jtl_article_id'];
+            $row = $batch->save((string) auth()->id(), [
+                'identity' => $this->updateIdentity, 'name' => $context['name'],
+                'snapshot' => $context['snapshot'], 'modified' => $context['modified'],
+            ] + $review, $this->batchEditingId === $id ? $this->batchEditingRevision : 0);
+            $this->batchEditingId = $id;
+            $this->batchEditingRevision = $row['revision'];
+            unset($this->batchIssues[$id]);
+            $this->updateMessage = $row['missing']
+                ? 'Zur Nacharbeit gespeichert. Offen: '.implode(', ', $row['missing']).'.'
+                : ($row['fields'] ? 'In der Sammelliste gespeichert. Du kannst den nächsten Artikel öffnen.'
+                    : 'Als geprüft ohne Änderungen gespeichert.');
+        } catch (\DomainException $e) {
+            $this->updateMessage = $e->getMessage();
+        } catch (\Throwable) {
+            $this->updateMessage = 'Artikel konnte nicht in der Sammelliste gespeichert werden.';
+        }
+    }
+
+    public function editBatchArticle(string $id, LegacyReadBridge $bridge, HubArticleMirror $mirror, HubArticleUpdateBatch $batch): void
+    {
+        abort_unless(QueryAuditWorkbench::canAccess(),403);
+        try {
+            $row = $batch->read((string) auth()->id())['rows'][$id] ?? null;
+            if (!$row) {
+                throw new \RuntimeException('Eintrag fehlt');
+            }
+            $this->identifier = $row['identity']['artikelnummer'];
+            $this->findArticle($bridge, $mirror);
+            $this->prepareExistingUpdate($bridge, $mirror);
+            if ($this->updateIdentity !== $row['identity']) {
+                throw new \RuntimeException('Artikel nicht eindeutig');
+            }
+            $this->batchEditingId = $id;
+            $this->batchEditingRevision = $row['revision'];
+            $skipped = [];
+            foreach ($row['fields'] as $field => $value) {
+                if ($row['baseline'][$field] !== hash('sha256', serialize($this->updateReview[$field] ?? null))) {
+                    $skipped[] = $field;
+                    continue;
+                }
+                if (isset($row['choices'][$field])) {
+                    $token = hash('sha256', $field."\0".$value);
+                    $option = $this->updateOptions[$field][$token] ?? null;
+                    if ($row['choices'][$field] !== hash('sha256', serialize($option))) {
+                        $skipped[] = $field;
+                        continue;
+                    }
+                    $this->updateSelection[$field] = $token;
+                } else {
+                    $this->manualFields[$field] = $value;
+                }
+            }
+            $this->updateMessage = $skipped ? 'Erneut prüfen: '.implode(', ', $skipped).'. Die gespeicherten Werte stehen in der Sammelliste.'
+                : 'Gespeicherte Änderungen geöffnet. Speichere die Überarbeitung wieder in der Sammelliste.';
+            $this->dispatch('hw24-focus-article-decisions');
+        } catch (\Throwable) {
+            $this->batchMessage = 'Der gespeicherte Artikel konnte nicht eindeutig geladen werden.';
+        }
+    }
+
+    public function removeBatchArticle(string $id, int $revision, HubArticleUpdateBatch $batch): void
+    {
+        abort_unless(QueryAuditWorkbench::canAccess(),403);
+        try {
+            $batch->remove((string) auth()->id(), $id, $revision);
+            if ($this->batchEditingId === $id) {
+                $this->reset(['batchEditingId', 'batchEditingRevision']);
+            }
+            unset($this->batchIssues[$id]);
+            $this->batchMessage = 'Artikel aus der Sammelliste entfernt.';
+        } catch (\Throwable) {
+            $this->batchMessage = 'Eintrag konnte nicht entfernt werden. Lade die Sammelliste erneut.';
+        }
+    }
+
+    public function clearExportedBatchArticles(int $revision, HubArticleUpdateBatch $batch): void
+    {
+        abort_unless(QueryAuditWorkbench::canAccess(),403);
+        try {
+            $batch->clearExported((string) auth()->id(), $revision);
+            $this->reset(['batchEditingId', 'batchEditingRevision']);
+            $this->batchMessage = 'Exportierte Einträge aus der Sammelliste entfernt.';
+        } catch (\Throwable) {
+            $this->batchMessage = 'Die Sammelliste hat sich geändert. Prüfe sie erneut.';
+        }
+    }
+
+    public function downloadUpdateBatch(int $revision, HubArticleMirror $mirror, HubArticleUpdateBatch $batch)
+    {
+        abort_unless(QueryAuditWorkbench::canAccess(),403);
+        $this->batchIssues = [];
+        try {
+            $actor = (string) auth()->id();
+            $data = $batch->read($actor);
+            if ($data['revision'] !== $revision) {
+                throw new \DomainException('Die Sammelliste hat sich geändert. Prüfe sie und starte den Export erneut.');
+            }
+            $required = HubFieldPolicy::required();
+            $pending = array_filter($data['rows'], static fn (array $row) => !$row['exportedAt'] && ($row['fields'] || $row['missing']));
+            $ready = array_filter($pending, static fn (array $row) => $row['fields'] && !$row['missing'] && $row['required'] === $required);
+            if (!$ready) {
+                throw new \DomainException('Keine neuen Artikel für den Export freigegeben. Prüfe die offenen Einträge.');
+            }
+            $mirrorData = $mirror->updateTargets(array_values(array_unique(array_column(array_column($ready,'identity'),'artikelnummer'))));
+            $rows = [];
+            foreach ($ready as $id => $row) {
+                $number = $row['identity']['artikelnummer'];
+                $records = $mirrorData['rows'][mb_strtolower(trim($number))] ?? [];
+                if (count($records) !== 1 || !HubArticleUpdateBatch::matchesMirror($row,$records[0],$mirrorData['snapshot'])) {
+                    $this->batchIssues[$id] = $row['revision'];
+                    continue;
+                }
+                $rows[$id] = ['number' => $number, 'fields' => $row['fields']];
+            }
+            if (!$rows) {
+                throw new \DomainException('Bitte die markierten Artikel erneut öffnen und prüfen. Der JTL-Stand hat sich geändert oder ist nicht eindeutig.');
+            }
+            $files = HubExistingArticleExport::csvFiles($rows);
+            $zip = count($files) > 1;
+            $bytes = $zip ? HubExistingArticleExport::zipFiles($files) : reset($files);
+            $batch->markExported($actor, $revision, array_keys($rows));
+            if (isset($rows[$this->batchEditingId])) {
+                $this->batchEditingRevision = $revision + 1;
+            }
+            $remaining = count($pending) - count($rows);
+            $this->batchMessage = count($rows).' Artikel exportiert · '.count($files).' CSV'.($remaining ? ' · '.$remaining.' zur Nacharbeit' : '');
+            return response()->streamDownload(static function () use ($bytes): void { echo $bytes; },
+                'HW24_Ameise_Bestandsartikel_SAMMELUPDATE_'.now()->format('Ymd_His').($zip ? '.zip' : '.csv'),
+                ['Content-Type' => $zip ? 'application/zip' : 'text/csv; charset=UTF-8', 'Cache-Control' => 'private, no-store']);
+        } catch (\DomainException $e) {
+            $this->batchMessage = $e->getMessage();
+        } catch (\Throwable) {
+            $this->batchMessage = 'Sammel-Export fehlgeschlagen. Prüfe Sammelliste und aktuellen JTL-Spiegel.';
+        }
     }
 
     private function readSharedResearch(string $ean): void
